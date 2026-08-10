@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Bubble Shooter Arcade Pro</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      background: #090d16;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #bgCanvas {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+    .game-container {
+      position: relative;
+      z-index: 2;
+      background: rgba(30, 41, 59, 0.75);
+      backdrop-filter: blur(16px);
+      padding: 24px;
+      border-radius: 24px;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 30px rgba(56, 189, 248, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 15px;
+      padding: 0 10px;
+    }
+    .score-board {
+      font-size: 1.3rem;
+      font-weight: 800;
+      color: #38bdf8;
+      text-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+    }
+    .canvas-wrapper {
+      position: relative;
+    }
+    #gameCanvas {
+      background: rgba(15, 23, 42, 0.85);
+      border-radius: 16px;
+      display: block;
+      cursor: crosshair;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.8);
+    }
+    .game-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(15, 23, 42, 0.9);
+      backdrop-filter: blur(8px);
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+    .game-overlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .overlay-title {
+      font-size: 2.5rem;
+      font-weight: 900;
+      margin-bottom: 10px;
+      letter-spacing: 2px;
+    }
+    .overlay-title.win {
+      color: #4ade80;
+      text-shadow: 0 0 20px rgba(74, 222, 128, 0.6);
+    }
+    .overlay-title.lose {
+      color: #f87171;
+      text-shadow: 0 0 20px rgba(248, 113, 113, 0.6);
+    }
+    .overlay-score {
+      font-size: 1.2rem;
+      margin-bottom: 25px;
+      color: #94a3b8;
+    }
+    .controls {
+      margin-top: 15px;
+      text-align: center;
+    }
+    button {
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      color: #0f172a;
+      border: none;
+      padding: 12px 24px;
+      font-size: 1rem;
+      font-weight: 800;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      box-shadow: 0 4px 15px rgba(56, 189, 248, 0.4);
+    }
+    button:hover {
+      transform: translateY(-2px) scale(1.02);
+      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.6);
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="bgCanvas"></canvas>
+
+<div class="game-container">
+  <div class="header">
+    <div class="score-board">Score: <span id="score">0</span></div>
+    <div style="font-weight: 700; letter-spacing: 1px;">✨ BUBBLE SHOOTER</div>
+  </div>
+  <div class="canvas-wrapper">
+    <canvas id="gameCanvas" width="440" height="600"></canvas>
+    <div id="overlay" class="game-overlay">
+      <div id="overlayTitle" class="overlay-title">VICTOIRE !</div>
+      <div class="overlay-score">Score final : <span id="finalScore">0</span></div>
+      <button onclick="initGame()">Rejouer</button>
+    </div>
+  </div>
+  <div class="controls">
+    <button onclick="initGame()">Recommencer</button>
+  </div>
+</div>
+
+<script>
+// --- AUDIO ENGINE (Web Audio API) ---
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+let audioCtx = null;
+
+function ensureAudioContext() {
+  if (!audioCtx) audioCtx = new AudioCtx();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playShootSound() {
+  ensureAudioContext();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(800, audioCtx.currentTime + 0.12);
+  gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.12);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.12);
+}
+
+function playPopSound(pitchFactor = 1) {
+  ensureAudioContext();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(400 * pitchFactor, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(120 * pitchFactor, audioCtx.currentTime + 0.08);
+  gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.08);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.08);
+}
+
+function playDropSound() {
+  ensureAudioContext();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(200, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.2);
+  gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.2);
+}
+
+function playGameOverSound(isWin) {
+  ensureAudioContext();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = isWin ? 'triangle' : 'sawtooth';
+  
+  if (isWin) {
+    osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(800, audioCtx.currentTime + 0.4);
+  } else {
+    osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.5);
+  }
+
+  gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.5);
+}
+
+// --- ANIMATED BACKGROUND ---
+const bgCanvas = document.getElementById('bgCanvas');
+const bgCtx = bgCanvas.getContext('2d');
+let bgParticles = [];
+let bgHue = 0;
+
+function resizeBg() {
+  bgCanvas.width = window.innerWidth;
+  bgCanvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeBg);
+resizeBg();
+
+for (let i = 0; i < 45; i++) {
+  bgParticles.push({
+    x: Math.random() * bgCanvas.width,
+    y: Math.random() * bgCanvas.height,
+    radius: Math.random() * 60 + 20,
+    vx: (Math.random() - 0.5) * 0.8,
+    vy: (Math.random() - 0.5) * 0.8,
+    alpha: Math.random() * 0.4 + 0.1
+  });
+}
+
+function drawBackground() {
+  bgHue = (bgHue + 0.2) % 360;
+  let grad = bgCtx.createLinearGradient(0, 0, bgCanvas.width, bgCanvas.height);
+  grad.addColorStop(0, `hsl(${bgHue}, 50%, 8%)`);
+  grad.addColorStop(1, `hsl(${(bgHue + 60) % 360}, 50%, 12%)`);
+  bgCtx.fillStyle = grad;
+  bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+
+  bgParticles.forEach(p => {
+    p.x += p.vx;
+    p.y += p.vy;
+    if (p.x < -p.radius) p.x = bgCanvas.width + p.radius;
+    if (p.x > bgCanvas.width + p.radius) p.x = -p.radius;
+    if (p.y < -p.radius) p.y = bgCanvas.height + p.radius;
+    if (p.y > bgCanvas.height + p.radius) p.y = -p.radius;
+
+    bgCtx.beginPath();
+    bgCtx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    bgCtx.fillStyle = `hsla(${(bgHue + p.x * 0.1) % 360}, 70%, 50%, ${p.alpha})`;
+    bgCtx.fill();
+  });
+}
+
+// --- GAME ENGINE ---
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const overlayEl = document.getElementById('overlay');
+const overlayTitleEl = document.getElementById('overlayTitle');
+const finalScoreEl = document.getElementById('finalScore');
+
+const RADIUS = 20;
+const DIAMETER = RADIUS * 2;
+const ROWS = 11;
+const COLS = 10;
+const LIMIT_ROW = 9; // Ligne limite pour la défaite
+const COLORS = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#ec4899'];
+
+let grid = [];
+let currentBubble = null;
+let nextColor = '';
+let bullet = null;
+let score = 0;
+let mousePos = { x: canvas.width / 2, y: 0 };
+let fallingBubbles = [];
+let gameState = 'PLAYING'; // 'PLAYING', 'WIN', 'LOSE'
+
+class Bubble {
+  constructor(x, y, color) {
+    this.x = x;
+    this.y = y;
+    this.color = color;
+  }
+
+  draw() {
+    if (!this.color) return;
+    let grad = ctx.createRadialGradient(
+      this.x - RADIUS * 0.3, 
+      this.y - RADIUS * 0.3, 
+      RADIUS * 0.1, 
+      this.x, 
+      this.y, 
+      RADIUS
+    );
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.35, this.color);
+    grad.addColorStop(1, adjustColor(this.color, -50));
+
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, RADIUS - 1, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.closePath();
+  }
+}
+
+function adjustColor(hex, lum) {
+  let num = parseInt(hex.replace('#', ''), 16),
+      amt = Math.round(2.55 * lum),
+      r = (num >> 16) + amt,
+      b = ((num >> 8) & 0x00FF) + amt,
+      g = (num & 0x0000FF) + amt;
+  return '#' + (0x1000000 + (r<255?r<1?0:r:255)*0x10000 + (b<255?b<1?0:b:255)*0x100 + (g<255?g<1?0:g:255)).toString(16).slice(1);
+}
+
+function getRandomColor() {
+  return COLORS[Math.floor(Math.random() * COLORS.length)];
+}
+
+function initGame() {
+  score = 0;
+  scoreEl.innerText = score;
+  grid = [];
+  bullet = null;
+  fallingBubbles = [];
+  gameState = 'PLAYING';
+  overlayEl.classList.remove('active');
+  
+  for (let r = 0; r < ROWS; r++) {
+    grid[r] = [];
+    for (let c = 0; c < COLS; c++) {
+      if (r < 4) {
+        let x = getBubbleX(r, c);
+        let y = r * (DIAMETER * 0.866) + RADIUS + 10;
+        grid[r][c] = new Bubble(x, y, getRandomColor());
+      } else {
+        grid[r][c] = null;
+      }
+    }
+  }
+
+  nextColor = getRandomColor();
+  spawnNextBubble();
+}
+
+function getBubbleX(row, col) {
+  let offset = (row % 2 === 1) ? RADIUS : 0;
+  return col * DIAMETER + RADIUS + offset + 10;
+}
+
+function spawnNextBubble() {
+  currentBubble = new Bubble(canvas.width / 2, canvas.height - 35, nextColor);
+  nextColor = getRandomColor();
+}
+
+canvas.addEventListener('mousemove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  mousePos.x = e.clientX - rect.left;
+  mousePos.y = e.clientY - rect.top;
+});
+
+canvas.addEventListener('click', () => {
+  if (bullet || gameState !== 'PLAYING') return;
+
+  playShootSound();
+
+  let angle = Math.atan2(mousePos.y - currentBubble.y, mousePos.x - currentBubble.x);
+  if (angle > -0.1) angle = -0.1;
+  if (angle < -Math.PI + 0.1) angle = -Math.PI + 0.1;
+
+  bullet = {
+    x: currentBubble.x,
+    y: currentBubble.y,
+    dx: Math.cos(angle) * 14,
+    dy: Math.sin(angle) * 14,
+    color: currentBubble.color
+  };
+
+  spawnNextBubble();
+});
+
+function update() {
+  // Animation des bulles tombantes
+  fallingBubbles.forEach((b, index) => {
+    b.y += b.vy;
+    b.vy += 0.5;
+    if (b.y > canvas.height + RADIUS) fallingBubbles.splice(index, 1);
+  });
+
+  if (!bullet || gameState !== 'PLAYING') return;
+
+  bullet.x += bullet.dx;
+  bullet.y += bullet.dy;
+
+  if (bullet.x - RADIUS < 0 || bullet.x + RADIUS > canvas.width) {
+    bullet.dx *= -1;
+  }
+
+  if (bullet.y - RADIUS <= 0 || checkCollision()) {
+    snapToGrid();
+    bullet = null;
+  }
+}
+
+function checkCollision() {
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      let b = grid[r][c];
+      if (b && b.color) {
+        let dist = Math.hypot(bullet.x - b.x, bullet.y - b.y);
+        if (dist < DIAMETER - 4) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function snapToGrid() {
+  let targetRow = Math.round((bullet.y - RADIUS - 10) / (DIAMETER * 0.866));
+  targetRow = Math.max(0, Math.min(ROWS - 1, targetRow));
+
+  let offset = (targetRow % 2 === 1) ? RADIUS : 0;
+  let targetCol = Math.round((bullet.x - RADIUS - offset - 10) / DIAMETER);
+  targetCol = Math.max(0, Math.min(COLS - 1, targetCol));
+
+  if (grid[targetRow][targetCol] && grid[targetRow][targetCol].color) {
+    let emptySpaces = [];
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (!grid[r][c] || !grid[r][c].color) {
+          let x = getBubbleX(r, c);
+          let y = r * (DIAMETER * 0.866) + RADIUS + 10;
+          let dist = Math.hypot(bullet.x - x, bullet.y - y);
+          emptySpaces.push({ r, c, dist });
+        }
+      }
+    }
+    emptySpaces.sort((a, b) => a.dist - b.dist);
+    if (emptySpaces.length > 0) {
+      targetRow = emptySpaces[0].r;
+      targetCol = emptySpaces[0].c;
+    }
+  }
+
+  let x = getBubbleX(targetRow, targetCol);
+  let y = targetRow * (DIAMETER * 0.866) + RADIUS + 10;
+
+  grid[targetRow][targetCol] = new Bubble(x, y, bullet.color);
+
+  let matches = getMatches(targetRow, targetCol, bullet.color);
+  if (matches.length >= 3) {
+    matches.forEach((m, idx) => {
+      grid[m.r][m.c] = null;
+      setTimeout(() => playPopSound(1 + idx * 0.1), idx * 40);
+    });
+    score += matches.length * 10;
+    scoreEl.innerText = score;
+
+    dropFloatingBubbles();
+  } else {
+    playPopSound(0.5);
+  }
+
+  checkGameEndCondition();
+}
+
+function checkGameEndCondition() {
+  // 1. Détection Victoire (aucune bulle restante)
+  let totalBubbles = 0;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (grid[r][c] && grid[r][c].color) totalBubbles++;
+    }
+  }
+
+  if (totalBubbles === 0) {
+    endGame(true);
+    return;
+  }
+
+  // 2. Détection Défaite (une bulle atteint ou dépasse la ligne limite)
+  for (let c = 0; c < COLS; c++) {
+    if (grid[LIMIT_ROW][c] && grid[LIMIT_ROW][c].color) {
+      endGame(false);
+      return;
+    }
+  }
+}
+
+function endGame(isWin) {
+  gameState = isWin ? 'WIN' : 'LOSE';
+  playGameOverSound(isWin);
+
+  overlayTitleEl.innerText = isWin ? 'VICTOIRE !' : 'GAME OVER';
+  overlayTitleEl.className = `overlay-title ${isWin ? 'win' : 'lose'}`;
+  finalScoreEl.innerText = score;
+  overlayEl.classList.add('active');
+}
+
+function getMatches(r, c, color, visited = new Set()) {
+  let key = `${r},${c}`;
+  if (visited.has(key)) return [];
+  visited.add(key);
+
+  if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return [];
+  let b = grid[r][c];
+  if (!b || b.color !== color) return [];
+
+  let matches = [{ r, c }];
+  getNeighbors(r, c).forEach(n => {
+    matches = matches.concat(getMatches(n.r, n.c, color, visited));
+  });
+
+  return matches;
+}
+
+function getNeighbors(r, c) {
+  let isOdd = (r % 2 === 1);
+  let offsets = isOdd ? [
+    { r: r - 1, c: c }, { r: r - 1, c: c + 1 },
+    { r: r, c: c - 1 }, { r: r, c: c + 1 },
+    { r: r + 1, c: c }, { r: r + 1, c: c + 1 }
+  ] : [
+    { r: r - 1, c: c - 1 }, { r: r - 1, c: c },
+    { r: r, c: c - 1 }, { r: r, c: c + 1 },
+    { r: r + 1, c: c - 1 }, { r: r + 1, c: c }
+  ];
+
+  return offsets.filter(n => n.r >= 0 && n.r < ROWS && n.c >= 0 && n.c < COLS);
+}
+
+function dropFloatingBubbles() {
+  let connected = new Set();
+
+  for (let c = 0; c < COLS; c++) {
+    if (grid[0][c] && grid[0][c].color) {
+      traverseConnected(0, c, connected);
+    }
+  }
+
+  let droppedCount = 0;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (grid[r][c] && grid[r][c].color && !connected.has(`${r},${c}`)) {
+        let b = grid[r][c];
+        fallingBubbles.push({ x: b.x, y: b.y, color: b.color, vy: -2 });
+        grid[r][c] = null;
+        droppedCount++;
+      }
+    }
+  }
+
+  if (droppedCount > 0) {
+    playDropSound();
+    score += droppedCount * 20;
+    scoreEl.innerText = score;
+  }
+}
+
+function traverseConnected(r, c, visited) {
+  let key = `${r},${c}`;
+  if (visited.has(key)) return;
+  if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+  if (!grid[r][c] || !grid[r][c].color) return;
+
+  visited.add(key);
+  getNeighbors(r, c).forEach(n => traverseConnected(n.r, n.c, visited));
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Ligne de limite rouge (défaite)
+  let limitY = LIMIT_ROW * (DIAMETER * 0.866) + RADIUS + 10;
+  ctx.beginPath();
+  ctx.moveTo(0, limitY);
+  ctx.lineTo(canvas.width, limitY);
+  ctx.strokeStyle = 'rgba(239, 68, 68, 0.3)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 8]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Grille principale
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (grid[r][c]) grid[r][c].draw();
+    }
+  }
+
+  // Bulles tombantes
+  fallingBubbles.forEach(b => {
+    let fb = new Bubble(b.x, b.y, b.color);
+    fb.draw();
+  });
+
+  // Ligne de visée
+  if (currentBubble && !bullet && gameState === 'PLAYING') {
+    ctx.beginPath();
+    ctx.moveTo(currentBubble.x, currentBubble.y);
+    ctx.lineTo(mousePos.x, mousePos.y);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  if (currentBubble && gameState === 'PLAYING') currentBubble.draw();
+
+  if (bullet) {
+    let b = new Bubble(bullet.x, bullet.y, bullet.color);
+    b.draw();
+  }
+}
+
+function gameLoop() {
+  drawBackground();
+  update();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+initGame();
+gameLoop();
+</script>
+</body>
+</html>
